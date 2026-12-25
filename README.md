@@ -4,7 +4,7 @@
 
 Built on the Reward Flight Finder take-home starter with React, Express, and PostgreSQL.
 
-![Linkfold on desktop, with a short link ready to copy and two recent links](docs/images/linkfold-desktop.png)
+![Linkfold on desktop, with a short link ready to copy and a history of active and deactivated links](docs/images/linkfold-desktop.png)
 
 [Run locally](#run-locally) · [Try the workflow](#try-the-workflow) · [Architecture](#architecture) · [Benchmark](#redirect-benchmark) · [Tests](#verify-the-app)
 
@@ -36,17 +36,23 @@ Open [Linkfold on port 3000](http://localhost:3000). Compose starts PostgreSQL, 
 3. **Share it and come back.** Download the QR code or find the link in **Recent links**, which keeps up to 50 entries in this browser. If you turned on **Count visits** when creating the link, you can open its private total from the same list.
 4. **Turn a link off.** Open **Manage → Deactivate link** in Recent links. It permanently stops the redirect and keeps any visit total available. Links created before this feature keep working under their existing settings but have no management key.
 
-<details>
-<summary>See campaign options and a mobile QR preview</summary>
+### Share or turn off a link from your phone
 
-<img src="docs/images/campaign-options.png" alt="Link options showing a custom ending, campaign tags, a destination preview, and the Count visits checkbox" width="480" />
-<img src="docs/images/qr-mobile.png" alt="QR sharing on a phone-sized screen with a Download PNG button and a localhost note" width="312" />
+<img src="docs/images/qr-mobile.png" alt="Mobile QR sharing dialog showing a scannable code and a Download PNG button" width="300" />
+<img src="docs/images/manage-mobile.png" alt="Mobile Manage link dialog asking the owner to confirm permanent deactivation" width="300" />
 
 A QR code contains the short address. To scan it on another device, use an API origin that device can reach. A `localhost` address only opens on the machine running the app.
+
+<details>
+<summary>See the campaign tag preview</summary>
+
+<img src="docs/images/campaign-options.png" alt="Link options showing a custom ending, campaign tags, a destination preview, and the Count visits checkbox" width="480" />
 
 </details>
 
 ## Architecture
+
+Vite serves the React app on port `3000`. The app calls Express directly on port `8000`. Visitors opening a short address also go directly to Express, which returns the destination in a `302` response for an active link.
 
 ```mermaid
 flowchart TD
