@@ -280,9 +280,15 @@ a.row-slug { color: var(--blue-dark); }
 .row-slug span { font-size: .79rem; }
 .destination { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .85rem; }
 .row-actions { display: flex; flex-shrink: 0; align-items: center; gap: 14px; }
+.row-meta { display: flex; align-items: center; gap: 10px; }
+.manage-button { min-height: 36px; padding-inline: 4px; color: var(--muted); font-size: .8rem; font-weight: 650; }
+.manage-button:hover { color: var(--blue-dark); }
 .link-status { display: inline-flex; align-items: center; gap: 6px; color: #276149; font-size: .8rem; font-weight: 640; }
 .link-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.link-status.expired { color: #646b77; }
+.link-status.inactive { color: #646b77; }
+.danger-button { margin-top: 14px; color: #9a2532; border-color: #efc5cc; }
+.danger-button:hover { color: #831b28; background: #fff4f5; }
+.manage-error { margin-top: 9px; color: #9a2532; font-size: .85rem; }
 .copy-error { position: fixed; right: 16px; bottom: 16px; max-width: min(340px, calc(100% - 32px)); padding: 12px; border: 1px solid #ead2d6; border-radius: 8px; background: white; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
@@ -306,6 +312,7 @@ a.row-slug { color: var(--blue-dark); }
   .link-row { gap: 10px; padding-inline: 13px; }
   .row-actions { gap: 5px; flex-direction: column; align-items: flex-end; }
   .quiet-button { min-height: 44px; }
+  .manage-button { min-height: 44px; }
   .result { padding-inline: 9px; }
   .result-buttons { flex-direction: column; }
   .campaign-fields { grid-template-columns: minmax(0, 1fr); }

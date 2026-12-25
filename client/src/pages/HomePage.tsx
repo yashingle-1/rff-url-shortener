@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   addToHistory, campaignFields, createLink, customSlugPattern, isWebUrl, LinkRequestError,
-  readHistory, shortLinkHost, shortUrl, withCampaignTags, type Campaign, type ShortLink,
+  historyKey, readHistory, saveHistory, shortLinkHost, shortUrl, withCampaignTags, type Campaign, type ShortLink,
 } from "../links";
+import ManageLinkDialog from "./ManageLinkDialog";
 import QrDialog from "./QrDialog";
 import RecentLinks from "./RecentLinks";
 import VisitsDialog from "./VisitsDialog";
@@ -23,10 +24,13 @@ export default function HomePage() {
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback | null>(null);
   const [qrSlug, setQrSlug] = useState<string | null>(null);
   const [visitLink, setVisitLink] = useState<{ slug: string; visitKey: string } | null>(null);
+  const [manageSlug, setManageSlug] = useState<string | null>(null);
   const options = useRef<HTMLDetailsElement>(null);
   const campaignOptions = useRef<HTMLDetailsElement>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
   const taggedDestination = withCampaignTags(destination.trim(), campaign);
+  const managedLink = history.find((link) => link.slug === manageSlug);
+  const resultIsDisabled = history.some((link) => link.slug === result?.slug && link.disabledAt);
 
   useEffect(() => {
     if (!copyFeedback?.success) return;
@@ -37,6 +41,14 @@ export default function HomePage() {
   useEffect(() => {
     if (result) copyButton.current?.focus();
   }, [result]);
+
+  useEffect(() => {
+    function syncHistory(event: StorageEvent) {
+      if (event.key === historyKey || event.key === null) setHistory(readHistory());
+    }
+    window.addEventListener("storage", syncHistory);
+    return () => window.removeEventListener("storage", syncHistory);
+  }, []);
 
   function showError(nextError: FormError) {
     if ((nextError.field === "slug" || nextError.field === "expiration") && options.current) {
@@ -208,7 +220,7 @@ export default function HomePage() {
               </fieldset>
             </form>
 
-            {result && (
+            {result && !resultIsDisabled && (
               <div className="result">
                 <div className="result-address">
                   <p>Short link ready</p>
@@ -226,9 +238,16 @@ export default function HomePage() {
         </section>
 
         <RecentLinks links={history} copiedSlug={copiedSlug} onCopy={copyLink} onShowQr={setQrSlug}
-          onShowVisits={(slug, visitKey) => setVisitLink({ slug, visitKey })} />
+          onShowVisits={(slug, visitKey) => setVisitLink({ slug, visitKey })} onManage={setManageSlug} />
         {qrSlug && <QrDialog key={qrSlug} slug={qrSlug} onClose={() => setQrSlug(null)} />}
         {visitLink && <VisitsDialog key={visitLink.slug} {...visitLink} onClose={() => setVisitLink(null)} />}
+        {managedLink?.managementKey && (
+          <ManageLinkDialog key={managedLink.slug} slug={managedLink.slug} managementKey={managedLink.managementKey}
+            disabled={Boolean(managedLink.disabledAt)} onClose={() => setManageSlug(null)}
+            onDeactivated={(disabledAt) => setHistory(saveHistory(history.map((link) =>
+              link.slug === managedLink.slug ? { ...link, disabledAt } : link,
+            )))} />
+        )}
         <p className={copyFeedback && !copyFeedback.success ? "copy-error" : "visually-hidden"} role="status">
           {copyFeedback ? (copyFeedback.success
             ? `Copied ${copyFeedback.slug} to your clipboard.`

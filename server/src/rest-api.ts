@@ -13,7 +13,7 @@ app.use(express.json());
 
 app.get("/health", async (_req, res) => {
   try {
-    await db("short_links").select("visit_count").limit(0).timeout(1000, { cancel: true });
+    await db("short_links").select("disabled_at").limit(0).timeout(1000, { cancel: true });
     res.json({ status: "ok" });
   } catch {
     res.status(503).json({ status: "unavailable" });

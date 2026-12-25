@@ -34,6 +34,7 @@ Open [Linkfold on port 3000](http://localhost:3000). Compose starts PostgreSQL, 
 1. **Shorten a link.** Paste `https://example.com/flights`, press **Shorten link**, then copy or open the result. Linkfold generates an eight-character ending by default.
 2. **Make it yours.** Open **Link options** to choose a custom ending, add an expiry using your browser's time zone, or preview campaign tags before saving.
 3. **Share it and come back.** Download the QR code or find the link in **Recent links**, which keeps up to 50 entries in this browser. If you turned on **Count visits** when creating the link, you can open its private total from the same list.
+4. **Turn a link off.** Open **Manage → Deactivate link** in Recent links. It permanently stops the redirect and keeps any visit total available. Links created before this feature keep working under their existing settings but have no management key.
 
 <details>
 <summary>See campaign options and a mobile QR preview</summary>
@@ -50,7 +51,7 @@ A QR code contains the short address. To scan it on another device, use an API o
 ```mermaid
 flowchart TD
     Author["Creator's browser<br/>React and QR generation"]
-    History["Browser storage<br/>Recent links and visit key"]
+    History["Browser storage<br/>Recent links and private keys"]
     Visitor["Visitor's browser"]
     Destination["Destination website"]
 
@@ -61,12 +62,12 @@ flowchart TD
             API["Link API, health and redirects"]
             Cache["In-memory redirect cache"]
         end
-        DB[("PostgreSQL<br/>Links and visit totals")]
+        DB[("PostgreSQL<br/>Links, status and visit totals")]
     end
 
     Frontend -->|Serves the app| Author
     Author <-->|History| History
-    Author <-->|Link and visits API| API
+    Author <-->|Links, visits and management| API
     Visitor <-->|Short URL request and redirect response| API
     Visitor -->|Follows redirect| Destination
     API <-->|Redirect lookup| Cache
@@ -74,9 +75,10 @@ flowchart TD
     Migration -->|Applies schema before API starts| DB
 ```
 
-- **Redirects go straight to Express.** It checks its own cache first and reads PostgreSQL on a miss. The cache holds up to 1,000 destinations per process for up to 60 seconds, capped by each link's expiry. Missing links return `404` and expired links return `410`.
+- **Redirects go straight to Express.** It checks its own cache first and reads PostgreSQL on a miss. The cache holds up to 1,000 destinations per process for up to 60 seconds, capped by each link's expiry. Missing links return `404`. Expired and deactivated links return `410`.
 - **PostgreSQL is the source of truth.** It enforces unique endings, so simultaneous requests cannot claim the same one. Restarting the API clears the cache, and the next request reloads the record from the database.
 - **Visit counting is opt-in.** A tracked GET redirect attempts an atomic database increment. Ordinary redirects skip the write. The public link lookup does not return the count or key. Clearing browser storage removes the UI's saved key.
+- **Deactivation requires a separate management key.** PostgreSQL saves when the link was deactivated and Express evicts it from the redirect cache before replying. That cache invalidation covers the single API process in this Docker stack. The creator's browser saves the management key with the recent link.
 - **Campaign tags and QR images are assembled in the browser.** The API stores the full tagged destination. Opening the short link sends the visitor to that destination.
 
 ## Redirect benchmark
@@ -98,7 +100,7 @@ With Docker Compose running and Node.js 20 or newer installed:
 npm --prefix server run test:integration
 ```
 
-The six tests create sample links against the running API and database. They cover health, creation and redirection, invalid input, competing requests for the same ending, expiration after a link was opened, and private visit counts. Set `TEST_API_URL` to target another local instance.
+The tests create sample links against the running API and database. They cover health, creation and redirection, invalid input, competing requests for the same ending, expiration, private visit counts, and deactivation of a cached link. Set `TEST_API_URL` to target another local instance.
 
 ## API reference
 
@@ -109,12 +111,13 @@ The local API is at `http://localhost:8000`.
 | `GET /health` | `200` when the migrated database is reachable, or `503`. |
 | `POST /api/links` | `201` with link details, `400` for invalid input, or `409` for a duplicate custom ending. |
 | `GET /api/links/:slug` | Link details, or `404` when missing. |
+| `PATCH /api/links/:slug` | Accepts `{ "disabled": true }` and returns `200` with `disabledAt`. A missing or incorrect management key returns `401`. |
 | `GET /api/links/:slug/visits` | A private total such as `{ "visits": "12" }`, or `401` for a missing or incorrect key. |
-| `GET /:slug` | `302` with the destination, `404` when missing, or `410` when expired. |
+| `GET /:slug` | `302` with the destination, `404` when missing, or `410` when expired or deactivated. |
 
-Creation accepts a `url`, an optional `slug`, and an optional future `expiresAt` with a time-zone offset or `Z`. Creation and lookup return `slug`, `destinationUrl`, `createdAt`, and `expiresAt`. When expiration is unset, it is `null`.
+Creation accepts a `url`, an optional `slug`, and an optional future `expiresAt` with a time-zone offset or `Z`. Creation and lookup return `slug`, `destinationUrl`, `createdAt`, `expiresAt`, and `disabledAt`. Unset expiration and deactivation dates are `null`.
 
-To count visits, include `"trackVisits": true` at creation. Save the returned `visitKey` and use `Authorization: Bearer <visitKey>` when requesting the count. Counts remain readable after expiration.
+Creation returns a `managementKey` once. Use `Authorization: Bearer <managementKey>` to deactivate that link. To count visits, include `"trackVisits": true` at creation and use `Authorization: Bearer <visitKey>` when requesting the count. The visit key grants read access to the count only. Counts remain readable after expiration or deactivation.
 
 ## Project layout
 

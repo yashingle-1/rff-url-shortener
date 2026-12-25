@@ -7,6 +7,7 @@ type Props = {
   onCopy: (slug: string) => void;
   onShowQr: (slug: string) => void;
   onShowVisits: (slug: string, key: string) => void;
+  onManage: (slug: string) => void;
 };
 
 const expirationFormat = new Intl.DateTimeFormat(undefined, {
@@ -14,7 +15,7 @@ const expirationFormat = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
-export default function RecentLinks({ links, copiedSlug, onCopy, onShowQr, onShowVisits }: Props) {
+export default function RecentLinks({ links, copiedSlug, onCopy, onShowQr, onShowVisits, onManage }: Props) {
   const [search, setSearch] = useState("");
   const [now, setNow] = useState(Date.now);
   const query = search.trim().toLowerCase();
@@ -65,11 +66,13 @@ export default function RecentLinks({ links, copiedSlug, onCopy, onShowQr, onSho
           {visibleLinks.map((link) => {
             const { visitKey } = link;
             const expired = link.expiresAt !== null && Date.parse(link.expiresAt) <= now;
+            const inactive = expired || Boolean(link.disabledAt);
+            const status = link.disabledAt ? "Deactivated" : expired ? "Expired" : "Active";
             const copied = copiedSlug === link.slug;
             return (
               <li className="link-row" key={link.slug}>
                 <div className="link-addresses">
-                  {expired ? <span className="row-slug">/{link.slug}</span> : (
+                  {inactive ? <span className="row-slug">/{link.slug}</span> : (
                     <a className="row-slug" href={shortUrl(link.slug)} target="_blank" rel="noreferrer">
                       /{link.slug}<span aria-hidden="true"> ↗</span>
                     </a>
@@ -77,18 +80,24 @@ export default function RecentLinks({ links, copiedSlug, onCopy, onShowQr, onSho
                   <p className="destination" title={link.destinationUrl}>{link.destinationUrl}</p>
                 </div>
                 <div className="row-actions">
-                  <span
-                    className={`link-status${expired ? " expired" : ""}`}
-                    title={link.expiresAt ? expirationFormat.format(new Date(link.expiresAt)) : undefined}
-                  >{expired ? "Expired" : "Active"}</span>
-                  {(!expired || visitKey) && <div className="row-buttons">
+                  <div className="row-meta">
+                    <span
+                      className={`link-status${inactive ? " inactive" : ""}`}
+                      title={link.expiresAt && !link.disabledAt ? expirationFormat.format(new Date(link.expiresAt)) : undefined}
+                    >{status}</span>
+                    {link.managementKey && (
+                      <button className="manage-button" type="button" onClick={() => onManage(link.slug)}
+                        aria-label={`Manage /${link.slug}`}>Manage</button>
+                    )}
+                  </div>
+                  {(!inactive || visitKey) && <div className="row-buttons">
                     {visitKey && (
                       <button className="quiet-button visits-button" type="button"
                         onClick={() => onShowVisits(link.slug, visitKey)} aria-label={`Visits for /${link.slug}`}>
                         Visits
                       </button>
                     )}
-                    {!expired && (
+                    {!inactive && (
                       <>
                         <button className="quiet-button" type="button" onClick={() => onCopy(link.slug)}
                           aria-label={`${copied ? "Copied" : "Copy"} /${link.slug}`}>

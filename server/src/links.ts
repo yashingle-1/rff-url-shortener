@@ -7,12 +7,14 @@ type ShortLink = {
   destination_url: string;
   created_at: Date;
   expires_at: Date | null;
+  disabled_at: Date | null;
+  management_key_hash: string | null;
   visit_key_hash: string | null;
   visit_count: string;
 };
 
-type LinkDetails = Pick<ShortLink, "slug" | "destination_url" | "created_at" | "expires_at">;
-type RedirectLink = Pick<ShortLink, "slug" | "destination_url" | "expires_at"> & { tracks_visits: boolean };
+type LinkDetails = Omit<ShortLink, "management_key_hash" | "visit_key_hash" | "visit_count">;
+type RedirectLink = Omit<LinkDetails, "created_at"> & { tracks_visits: boolean };
 
 export const links = Router();
 export const redirects = Router();
@@ -23,7 +25,8 @@ const expirationPattern = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(
 const redirectCacheLimit = 1000;
 const redirectCacheLifetime = 60_000;
 const redirectCache = new Map<string, { link: RedirectLink; validUntil: number }>();
-const detailsColumns = ["slug", "destination_url", "created_at", "expires_at"] as const;
+const detailsColumns = ["slug", "destination_url", "created_at", "expires_at", "disabled_at"] as const;
+let redirectCacheVersion = 0;
 
 function parseDestination(value: unknown): string | undefined {
   if (typeof value !== "string" || !/^https?:\/\//i.test(value.trim())) {
@@ -61,11 +64,16 @@ function linkDetails(link: LinkDetails) {
     destinationUrl: link.destination_url,
     createdAt: link.created_at,
     expiresAt: link.expires_at,
+    disabledAt: link.disabled_at,
   };
 }
 
-function hashVisitKey(key: string) {
+function hashKey(key: string) {
   return createHash("sha256").update(key).digest("hex");
+}
+
+function bearerKey(header: string | undefined) {
+  return /^Bearer ([a-z0-9_-]{43})$/i.exec(header ?? "")?.[1];
 }
 
 links.post("/", async (req, res, next) => {
@@ -99,20 +107,23 @@ links.post("/", async (req, res, next) => {
     return;
   }
   const visitKey = trackVisits ? randomBytes(32).toString("base64url") : undefined;
-  const visitKeyHash = visitKey ? hashVisitKey(visitKey) : null;
+  const visitKeyHash = visitKey ? hashKey(visitKey) : null;
+  const managementKey = randomBytes(32).toString("base64url");
+  const managementKeyHash = hashKey(managementKey);
 
   try {
     for (let attempt = 0; attempt < 5; attempt++) {
       const slug = customSlug ?? randomBytes(6).toString("base64url");
       // Let the database resolve collisions, even when requests arrive together.
       const [link] = await db<ShortLink>("short_links")
-        .insert({ slug, destination_url: destination, expires_at: expiresAt, visit_key_hash: visitKeyHash })
+        .insert({ slug, destination_url: destination, expires_at: expiresAt,
+          visit_key_hash: visitKeyHash, management_key_hash: managementKeyHash })
         .onConflict("slug")
         .ignore()
         .returning(detailsColumns);
 
       if (link) {
-        res.set("Cache-Control", "no-store").status(201).json({ ...linkDetails(link), visitKey });
+        res.set("Cache-Control", "no-store").status(201).json({ ...linkDetails(link), visitKey, managementKey });
         return;
       }
 
@@ -144,12 +155,39 @@ links.get(slugRoute, async (req, res, next) => {
   }
 });
 
+links.patch(slugRoute, async (req, res, next) => {
+  res.set("Cache-Control", "private, no-store");
+  const managementKey = bearerKey(req.get("Authorization"));
+  if (req.body?.disabled !== true) {
+    res.status(400).json({ error: "Set disabled to true to deactivate a link." });
+    return;
+  }
+
+  try {
+    const slug = req.params.slug;
+    const updated = managementKey && await db<ShortLink>("short_links")
+      .where({ slug, management_key_hash: hashKey(managementKey) })
+      .update({ disabled_at: db.raw("coalesce(disabled_at, clock_timestamp())") })
+      .returning("disabled_at");
+    if (!updated || updated.length === 0) {
+      res.set("WWW-Authenticate", "Bearer").status(401).json({ error: "Only the link owner can deactivate this link." });
+      return;
+    }
+
+    redirectCache.delete(slug);
+    redirectCacheVersion++;
+    res.json({ disabledAt: updated[0].disabled_at });
+  } catch (error) {
+    next(error);
+  }
+});
+
 links.get(`${slugRoute}/visits`, async (req, res, next) => {
   res.set("Cache-Control", "private, no-store");
-  const visitKey = /^Bearer ([a-z0-9_-]{43})$/i.exec(req.get("Authorization") ?? "")?.[1];
+  const visitKey = bearerKey(req.get("Authorization"));
   try {
     const link = visitKey && await db<ShortLink>("short_links")
-      .where({ slug: req.params.slug, visit_key_hash: hashVisitKey(visitKey) })
+      .where({ slug: req.params.slug, visit_key_hash: hashKey(visitKey) })
       .first("visit_count");
 
     if (!link) {
@@ -174,14 +212,16 @@ async function findRedirect(slug: string) {
     }
   }
 
+  const version = redirectCacheVersion;
   const link = await db<ShortLink>("short_links").where({ slug }).first<RedirectLink>(
-    "slug", "destination_url", "expires_at", db.raw("visit_key_hash is not null as tracks_visits"),
+    "slug", "destination_url", "expires_at", "disabled_at", db.raw("visit_key_hash is not null as tracks_visits"),
   );
-  if (!link) return;
+  if (!link || link.disabled_at) return link;
 
   const now = Date.now();
   const validUntil = Math.min(now + redirectCacheLifetime, link.expires_at?.getTime() ?? Infinity);
-  if (validUntil > now) {
+  // A lookup that overlapped a deactivation could still hold the old row.
+  if (version === redirectCacheVersion && validUntil > now) {
     redirectCache.set(slug, { link, validUntil });
     if (redirectCache.size > redirectCacheLimit) {
       const oldest = redirectCache.keys().next().value;
@@ -198,6 +238,7 @@ async function recordVisit(slug: string) {
     return await db<ShortLink>("short_links")
       .where({ slug })
       .whereNotNull("visit_key_hash")
+      .whereNull("disabled_at")
       .andWhere((query) => query.whereNull("expires_at").orWhere("expires_at", ">", db.raw("clock_timestamp()")))
       .increment("visit_count", 1)
       .timeout(1500, { cancel: true });
@@ -217,6 +258,11 @@ redirects.get(slugRoute, async (req, res, next) => {
       return;
     }
 
+    if (link.disabled_at) {
+      res.status(410).json({ error: "This short link has been deactivated." });
+      return;
+    }
+
     const isExpired = () => link.expires_at !== null && link.expires_at.getTime() <= Date.now();
     if (isExpired()) {
       res.status(410).json({ error: "This short link has expired." });
@@ -226,7 +272,7 @@ redirects.get(slugRoute, async (req, res, next) => {
     if (link.tracks_visits && req.method === "GET") {
       const recorded = await recordVisit(link.slug);
       if (recorded === 0 || (recorded === null && isExpired())) {
-        res.status(410).json({ error: "This short link has expired." });
+        res.status(410).json({ error: "This short link is no longer active." });
         return;
       }
     }

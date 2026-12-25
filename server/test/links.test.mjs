@@ -24,6 +24,14 @@ function post(body) {
 
 const create = (fields = {}) => post(JSON.stringify({ url: destination, ...fields }));
 
+function deactivate(slug, key, disabled = true) {
+  return request(`/api/links/${slug}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...(key && { Authorization: `Bearer ${key}` }) },
+    body: JSON.stringify({ disabled }),
+  });
+}
+
 async function readVisits({ slug, visitKey }) {
   const response = await request(`/api/links/${slug}/visits`, {
     headers: { Authorization: `Bearer ${visitKey}` },
@@ -42,7 +50,8 @@ test("the API can reach the migrated database", async () => {
 test("create, look up and redirect an automatically named link", async () => {
   const created = await create();
   assert.equal(created.status, 201);
-  const link = await created.json();
+  const { managementKey, ...link } = await created.json();
+  assert.match(managementKey, /^[a-z0-9_-]{43}$/i);
   assert.match(link.slug, /^[a-z0-9_-]{8}$/i);
   assert.equal(link.destinationUrl, destination);
   assert.equal(link.expiresAt, null);
@@ -120,7 +129,7 @@ test("keep visit counts private and add concurrent visits correctly", async () =
   assert.equal(typeof link.visitKey, "string");
 
   const lookup = await (await request(`/api/links/${link.slug}`)).json();
-  assert.equal("visitKey" in lookup || "visits" in lookup, false);
+  assert.equal("visitKey" in lookup || "managementKey" in lookup || "visits" in lookup, false);
   assert.equal((await request(`/api/links/${link.slug}/visits`)).status, 401);
   assert.equal((await request(`/${link.slug}`, { method: "HEAD" })).status, 302);
   assert.deepEqual(await readVisits(link), { visits: "0" });
@@ -128,4 +137,37 @@ test("keep visit counts private and add concurrent visits correctly", async () =
   const visits = await Promise.all(Array.from({ length: 8 }, () => request(`/${link.slug}`)));
   assert.ok(visits.every(({ status }) => status === 302));
   assert.deepEqual(await readVisits(link), { visits: "8" });
+});
+
+test("only the management key for this link can deactivate it", async () => {
+  const link = await (await create({ trackVisits: true })).json();
+  const anotherLink = await (await create()).json();
+  for (const key of [undefined, link.visitKey, anotherLink.managementKey]) {
+    assert.equal((await deactivate(link.slug, key)).status, 401);
+  }
+  assert.equal((await deactivate(link.slug, link.managementKey, false)).status, 400);
+  assert.equal((await request(`/${link.slug}`)).status, 302);
+});
+
+test("deactivation evicts a cached redirect even with visit counting off", async () => {
+  for (const trackVisits of [false, true]) {
+    const link = await (await create({ trackVisits })).json();
+    for (let i = 0; i < 2; i++) assert.equal((await request(`/${link.slug}`)).status, 302);
+
+    const response = await deactivate(link.slug, link.managementKey);
+    assert.equal(response.status, 200);
+    const { disabledAt } = await response.json();
+    assert.ok(Number.isFinite(Date.parse(disabledAt)));
+
+    const redirects = await Promise.all(Array.from({ length: 5 }, () => request(`/${link.slug}`)));
+    for (const redirect of redirects) {
+      assert.equal(redirect.status, 410);
+      assert.equal(redirect.headers.get("location"), null);
+    }
+    assert.equal((await request(`/${link.slug}`, { method: "HEAD" })).status, 410);
+    assert.deepEqual(await (await deactivate(link.slug, link.managementKey)).json(), { disabledAt });
+    const details = await (await request(`/api/links/${link.slug}`)).json();
+    assert.equal(details.disabledAt, disabledAt);
+    if (trackVisits) assert.deepEqual(await readVisits(link), { visits: "2" });
+  }
 });

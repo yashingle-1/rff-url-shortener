@@ -3,7 +3,9 @@ export type ShortLink = {
   destinationUrl: string;
   createdAt: string;
   expiresAt: string | null;
+  disabledAt?: string | null;
   visitKey?: string;
+  managementKey?: string;
 };
 
 type NewLink = { url: string; slug?: string; expiresAt?: string; trackVisits?: boolean };
@@ -21,7 +23,7 @@ if (!import.meta.env.VITE_API_URL) api.port = "8000";
 
 export const shortLinkHost = api.host;
 export const customSlugPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-const historyKey = "linkfold.history";
+export const historyKey = "linkfold.history";
 const historyLimit = 50;
 
 export function shortUrl(slug: string) {
@@ -89,14 +91,38 @@ export async function getVisitCount(slug: string, key: string, signal: AbortSign
   return data.visits;
 }
 
+export async function deactivateLink(slug: string, key: string): Promise<string> {
+  const response = await fetch(new URL(`/api/links/${encodeURIComponent(slug)}`, api), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ disabled: true }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (response.status === 401) throw new Error("This browser does not have the key to manage this link.");
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !isDateString(data?.disabledAt)) {
+    throw new Error("Couldn't confirm deactivation. Please try again.");
+  }
+  return data.disabledAt;
+}
+
+function isDateString(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function isOptionalKey(value: unknown) {
+  return value === undefined || (typeof value === "string" && /^[a-z0-9_-]{43}$/i.test(value));
+}
+
 function isShortLink(value: unknown): value is ShortLink {
   if (typeof value !== "object" || value === null) return false;
   const link = value as Partial<ShortLink>;
   return typeof link.slug === "string" && /^[a-z0-9_-]{1,64}$/i.test(link.slug)
     && typeof link.destinationUrl === "string"
     && typeof link.createdAt === "string"
-    && (link.visitKey === undefined || (typeof link.visitKey === "string" && /^[a-z0-9_-]{43}$/i.test(link.visitKey)))
-    && (link.expiresAt === null || (typeof link.expiresAt === "string" && Number.isFinite(Date.parse(link.expiresAt))));
+    && isOptionalKey(link.visitKey) && isOptionalKey(link.managementKey)
+    && (link.expiresAt === null || isDateString(link.expiresAt))
+    && (link.disabledAt == null || isDateString(link.disabledAt));
 }
 
 export function readHistory(): ShortLink[] {
@@ -109,7 +135,10 @@ export function readHistory(): ShortLink[] {
 }
 
 export function addToHistory(link: ShortLink, current: ShortLink[]) {
-  const items = [link, ...current.filter((item) => item.slug !== link.slug)].slice(0, historyLimit);
+  return saveHistory([link, ...current.filter((item) => item.slug !== link.slug)].slice(0, historyLimit));
+}
+
+export function saveHistory(items: ShortLink[]) {
   try {
     localStorage.setItem(historyKey, JSON.stringify(items));
   } catch {
