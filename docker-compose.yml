@@ -23,7 +23,9 @@ services:
     build:
       context: ./server
       dockerfile: Dockerfile.dev
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       - DB_CONNECTION_URI=postgres://rff:rff@db/rff?sslmode=disable
     command: npm run migration:latest
@@ -41,7 +43,8 @@ services:
       db-migration:
         condition: service_completed_successfully
     env_file:
-      - .env
+      - path: .env
+        required: false
     ports:
       - 8000:8000
     environment:
@@ -66,7 +69,9 @@ services:
     volumes:
       - ./client/src:/app/src/ # mounted whole src to avoid missing reload on new files
       - ./client/public:/app/public
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
 
   pgadmin:
     image: dpage/pgadmin4

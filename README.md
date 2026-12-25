@@ -1,5 +1,11 @@
 # RFF Take Home Coding Assignment
 
+## Run Linkfold
+
+From the project root, run `docker compose up --build` and open [Linkfold](http://localhost:3000). The first launch creates the database tables automatically. In the form, paste an HTTP or HTTPS URL, optionally open **Link options**, then shorten it. The result opens through the API on port 8000 and redirects to the original URL. The recent list is saved in the browser, while the links themselves are saved in PostgreSQL.
+
+Docker Compose includes local defaults. To point the browser at a different API origin, copy `.env.example` to `.env`, set `VITE_API_URL`, and run `docker compose up -d --force-recreate frontend`.
+
 <!--toc:start-->
 
 - [RFF Take Home Coding Assignment](#rff-take-home-coding-assignment)

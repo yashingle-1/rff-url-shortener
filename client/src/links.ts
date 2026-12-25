@@ -1,0 +1,85 @@
+export type ShortLink = {
+  slug: string;
+  destinationUrl: string;
+  createdAt: string;
+  expiresAt: string | null;
+};
+
+type NewLink = { url: string; slug?: string; expiresAt?: string };
+
+const api = new URL(import.meta.env.VITE_API_URL || window.location.origin);
+if (!import.meta.env.VITE_API_URL) api.port = "8000";
+
+export const shortLinkHost = api.host;
+export const customSlugPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+const historyKey = "linkfold.history";
+const historyLimit = 50;
+
+export function shortUrl(slug: string) {
+  return new URL(`/${encodeURIComponent(slug)}`, api).href;
+}
+
+export function isWebUrl(value: string) {
+  if (!/^https?:\/\//i.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export class LinkRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export async function createLink(link: NewLink): Promise<ShortLink> {
+  const response = await fetch(new URL("/api/links", api), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(link),
+  });
+  const data = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const message = response.status < 500 && typeof data?.error === "string"
+      ? data.error
+      : "The link service is having trouble. Please try again.";
+    throw new LinkRequestError(message, response.status);
+  }
+
+  if (!isShortLink(data)) {
+    throw new LinkRequestError("The link service sent an unexpected response. Please try again.", 502);
+  }
+  return data;
+}
+
+function isShortLink(value: unknown): value is ShortLink {
+  if (typeof value !== "object" || value === null) return false;
+  const link = value as Partial<ShortLink>;
+  return typeof link.slug === "string" && /^[a-z0-9_-]{1,64}$/i.test(link.slug)
+    && typeof link.destinationUrl === "string"
+    && typeof link.createdAt === "string"
+    && (link.expiresAt === null || (typeof link.expiresAt === "string" && Number.isFinite(Date.parse(link.expiresAt))));
+}
+
+export function readHistory(): ShortLink[] {
+  try {
+    const items: unknown = JSON.parse(localStorage.getItem(historyKey) ?? "[]");
+    return Array.isArray(items) ? items.filter(isShortLink).slice(0, historyLimit) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addToHistory(link: ShortLink, current: ShortLink[]) {
+  const items = [link, ...current.filter((item) => item.slug !== link.slug)].slice(0, historyLimit);
+  try {
+    localStorage.setItem(historyKey, JSON.stringify(items));
+  } catch {
+    // The current page can still show recent links if storage is unavailable.
+  }
+  return items;
+}
