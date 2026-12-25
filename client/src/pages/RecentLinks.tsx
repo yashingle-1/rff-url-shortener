@@ -5,6 +5,7 @@ type Props = {
   links: ShortLink[];
   copiedSlug: string | null;
   onCopy: (slug: string) => void;
+  onShowQr: (slug: string) => void;
 };
 
 const expirationFormat = new Intl.DateTimeFormat(undefined, {
@@ -12,7 +13,7 @@ const expirationFormat = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
-export default function RecentLinks({ links, copiedSlug, onCopy }: Props) {
+export default function RecentLinks({ links, copiedSlug, onCopy, onShowQr }: Props) {
   const [search, setSearch] = useState("");
   const [now, setNow] = useState(Date.now);
   const query = search.trim().toLowerCase();
@@ -79,10 +80,14 @@ export default function RecentLinks({ links, copiedSlug, onCopy }: Props) {
                     title={link.expiresAt ? expirationFormat.format(new Date(link.expiresAt)) : undefined}
                   >{expired ? "Expired" : "Active"}</span>
                   {!expired && (
-                    <button className="quiet-button" type="button" onClick={() => onCopy(link.slug)}
-                      aria-label={`${copied ? "Copied" : "Copy"} /${link.slug}`}>
-                      {copied ? "Copied" : "Copy"}
-                    </button>
+                    <div className="row-buttons">
+                      <button className="quiet-button" type="button" onClick={() => onCopy(link.slug)}
+                        aria-label={`${copied ? "Copied" : "Copy"} /${link.slug}`}>
+                        {copied ? "Copied" : "Copy"}
+                      </button>
+                      <button className="quiet-button qr-button" type="button" onClick={() => onShowQr(link.slug)}
+                        aria-label={`QR code for /${link.slug}`}>QR</button>
+                    </div>
                   )}
                 </div>
               </li>

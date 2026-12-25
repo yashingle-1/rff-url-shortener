@@ -7,6 +7,14 @@ export type ShortLink = {
 
 type NewLink = { url: string; slug?: string; expiresAt?: string };
 
+export const campaignFields = [
+  { key: "utm_source", label: "Source", placeholder: "newsletter" },
+  { key: "utm_medium", label: "Medium", placeholder: "email" },
+  { key: "utm_campaign", label: "Campaign", placeholder: "summer-launch" },
+] as const;
+
+export type Campaign = Partial<Record<(typeof campaignFields)[number]["key"], string>>;
+
 const api = new URL(import.meta.env.VITE_API_URL || window.location.origin);
 if (!import.meta.env.VITE_API_URL) api.port = "8000";
 
@@ -27,6 +35,15 @@ export function isWebUrl(value: string) {
   } catch {
     return false;
   }
+}
+
+export function withCampaignTags(destination: string, campaign: Campaign) {
+  const tags = campaignFields.filter(({ key }) => campaign[key]?.trim());
+  if (tags.length === 0 || !isWebUrl(destination)) return destination;
+
+  const url = new URL(destination);
+  for (const { key } of tags) url.searchParams.set(key, campaign[key]?.trim() ?? "");
+  return url.href;
 }
 
 export class LinkRequestError extends Error {

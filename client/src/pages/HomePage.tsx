@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  addToHistory, createLink, customSlugPattern, isWebUrl, LinkRequestError,
-  readHistory, shortLinkHost, shortUrl, type ShortLink,
+  addToHistory, campaignFields, createLink, customSlugPattern, isWebUrl, LinkRequestError,
+  readHistory, shortLinkHost, shortUrl, withCampaignTags, type Campaign, type ShortLink,
 } from "../links";
+import QrDialog from "./QrDialog";
 import RecentLinks from "./RecentLinks";
 
 type FormError = { message: string; field?: "destination" | "slug" | "expiration" };
@@ -13,12 +14,16 @@ export default function HomePage() {
   const [destination, setDestination] = useState("");
   const [slug, setSlug] = useState("");
   const [expiration, setExpiration] = useState("");
+  const [campaign, setCampaign] = useState<Campaign>({});
   const [error, setError] = useState<FormError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<ShortLink | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback | null>(null);
+  const [qrSlug, setQrSlug] = useState<string | null>(null);
   const options = useRef<HTMLDetailsElement>(null);
+  const campaignOptions = useRef<HTMLDetailsElement>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
+  const taggedDestination = withCampaignTags(destination.trim(), campaign);
 
   useEffect(() => {
     if (!copyFeedback?.success) return;
@@ -60,14 +65,16 @@ export default function HomePage() {
 
     setSubmitting(true);
     try {
-      const link = await createLink({ url, slug: customSlug || undefined, expiresAt: expiry?.toISOString() });
+      const link = await createLink({ url: taggedDestination, slug: customSlug || undefined, expiresAt: expiry?.toISOString() });
       setHistory(addToHistory(link, history));
       setResult(link);
       setDestination("");
       setSlug("");
       setExpiration("");
+      setCampaign({});
       setCopyFeedback(null);
       if (options.current) options.current.open = false;
+      if (campaignOptions.current) campaignOptions.current.open = false;
     } catch (cause) {
       if (cause instanceof LinkRequestError) {
         showError({ field: cause.status === 409 ? "slug" : undefined, message: cause.message });
@@ -158,6 +165,26 @@ export default function HomePage() {
                     onChange={(event) => { setExpiration(event.target.value); setError(null); }}
                   />
                   <p className="field-hint" id="expiration-hint">Uses your current time zone. Leave blank to keep the link active.</p>
+
+                  <details className="options campaign-options" ref={campaignOptions}>
+                    <summary>Campaign tags</summary>
+                    <p className="field-hint">Add tracking labels your destination's analytics can read.</p>
+                    <div className="campaign-fields">
+                      {campaignFields.map(({ key, label, placeholder }) => (
+                        <label key={key} className="field-label">
+                          {label}
+                          <input className="field" placeholder={placeholder} value={campaign[key] ?? ""}
+                            maxLength={120} onChange={(event) => setCampaign({ ...campaign, [key]: event.target.value })} />
+                        </label>
+                      ))}
+                    </div>
+                    {taggedDestination !== destination.trim() && (
+                      <div className="campaign-preview">
+                        <p>Destination preview</p>
+                        <output>{taggedDestination}</output>
+                      </div>
+                    )}
+                  </details>
                 </details>
 
                 {error && <p id="form-error" className="form-error" role="alert">{error.message}</p>}
@@ -174,15 +201,19 @@ export default function HomePage() {
                   <p>Short link ready</p>
                   <a href={shortUrl(result.slug)} target="_blank" rel="noreferrer">{shortUrl(result.slug)}</a>
                 </div>
-                <button ref={copyButton} type="button" className="quiet-button" onClick={() => copyLink(result.slug)}>
-                  {copiedSlug === result.slug ? "Copied" : "Copy link"}
-                </button>
+                <div className="result-buttons">
+                  <button ref={copyButton} type="button" className="quiet-button" onClick={() => copyLink(result.slug)}>
+                    {copiedSlug === result.slug ? "Copied" : "Copy link"}
+                  </button>
+                  <button type="button" className="quiet-button" onClick={() => setQrSlug(result.slug)}>QR code</button>
+                </div>
               </div>
             )}
           </div>
         </section>
 
-        <RecentLinks links={history} copiedSlug={copiedSlug} onCopy={copyLink} />
+        <RecentLinks links={history} copiedSlug={copiedSlug} onCopy={copyLink} onShowQr={setQrSlug} />
+        {qrSlug && <QrDialog key={qrSlug} slug={qrSlug} onClose={() => setQrSlug(null)} />}
         <p className={copyFeedback && !copyFeedback.success ? "copy-error" : "visually-hidden"} role="status">
           {copyFeedback ? (copyFeedback.success
             ? `Copied ${copyFeedback.slug} to your clipboard.`

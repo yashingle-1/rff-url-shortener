@@ -166,6 +166,19 @@ fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
 }
 .expiration-label { margin-top: 15px; }
 .field-hint { margin-top: 6px; color: var(--muted); font-size: .8rem; }
+.campaign-options { margin: 14px 0 0; padding-top: 7px; border-top: 1px solid var(--line); }
+.campaign-options[open] summary { margin-bottom: 0; }
+.campaign-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.campaign-fields .field { margin-top: 6px; }
+.campaign-preview {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f2f6ff;
+  font-size: .8rem;
+  overflow-wrap: anywhere;
+}
+.campaign-preview p { color: var(--muted); font-weight: 650; }
+.campaign-preview output { color: var(--blue-dark); }
 .form-error, .copy-error { color: #a11c30; font-size: .875rem; }
 .form-error { margin: -5px 0 12px; }
 
@@ -218,6 +231,27 @@ fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
   transition: background-color 140ms ease;
 }
 .quiet-button:hover { background: #edf2ff; }
+.result-buttons, .row-buttons { display: flex; flex: none; gap: 6px; }
+.qr-button { min-width: 42px; }
+
+.qr-dialog {
+  width: min(390px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  margin: auto;
+  padding: 23px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: white;
+  color: var(--ink);
+  box-shadow: 0 17px 55px #111c3c35;
+}
+.qr-dialog::backdrop { background: #13192b77; }
+.qr-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.qr-heading h2 { font-weight: 730; font-size: 1.25rem; letter-spacing: -.04em; }
+.qr-url { margin-block: 9px; color: var(--blue-dark); font-size: .875rem; overflow-wrap: anywhere; }
+.qr-image { display: grid; place-items: center; min-height: 246px; border: 1px solid var(--line); border-radius: 12px; }
+.qr-image p { padding: 12px; color: var(--muted); text-align: center; font-size: .875rem; }
+.qr-download { display: inline-grid; place-items: center; margin-top: 14px; }
 
 .recent { padding-block: 27px 55px; border-top: 1px solid #dedfdb; scroll-margin-top: 18px; }
 .recent-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 17px; }
@@ -266,6 +300,8 @@ a.row-slug { color: var(--blue-dark); }
   .row-actions { gap: 5px; flex-direction: column; align-items: flex-end; }
   .quiet-button { min-height: 44px; }
   .result { padding-inline: 9px; }
+  .result-buttons { flex-direction: column; }
+  .campaign-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: reduce) {
