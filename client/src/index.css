@@ -179,6 +179,9 @@ fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
 }
 .campaign-preview p { color: var(--muted); font-weight: 650; }
 .campaign-preview output { color: var(--blue-dark); }
+.tracking-option { margin-top: 10px; padding-top: 13px; border-top: 1px solid var(--line); }
+.tracking-label { display: inline-flex; align-items: center; gap: 9px; font-size: .875rem; font-weight: 650; cursor: pointer; }
+.tracking-label input { width: 17px; height: 17px; accent-color: var(--blue); }
 .form-error, .copy-error { color: #a11c30; font-size: .875rem; }
 .form-error { margin: -5px 0 12px; }
 
@@ -232,9 +235,10 @@ fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
 }
 .quiet-button:hover { background: #edf2ff; }
 .result-buttons, .row-buttons { display: flex; flex: none; gap: 6px; }
-.qr-button { min-width: 42px; }
+.qr-button { min-width: 44px; }
+.visits-button { min-width: 58px; }
 
-.qr-dialog {
+.link-dialog {
   width: min(390px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   margin: auto;
@@ -245,13 +249,16 @@ fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
   color: var(--ink);
   box-shadow: 0 17px 55px #111c3c35;
 }
-.qr-dialog::backdrop { background: #13192b77; }
-.qr-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.qr-heading h2 { font-weight: 730; font-size: 1.25rem; letter-spacing: -.04em; }
-.qr-url { margin-block: 9px; color: var(--blue-dark); font-size: .875rem; overflow-wrap: anywhere; }
+.link-dialog::backdrop { background: #13192b77; }
+.dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.dialog-heading h2 { font-weight: 730; font-size: 1.25rem; letter-spacing: -.04em; }
+.dialog-address { margin-block: 9px; color: var(--blue-dark); font-size: .875rem; overflow-wrap: anywhere; }
 .qr-image { display: grid; place-items: center; min-height: 246px; border: 1px solid var(--line); border-radius: 12px; }
 .qr-image p { padding: 12px; color: var(--muted); text-align: center; font-size: .875rem; }
 .qr-download { display: inline-grid; place-items: center; margin-top: 14px; }
+.visit-summary { display: grid; place-items: center; min-height: 124px; padding: 15px; border-radius: 12px; background: #f2f6ff; text-align: center; color: var(--muted); font-size: .875rem; }
+.visit-summary strong { display: block; color: var(--ink); font-size: 2.3rem; line-height: 1.15; letter-spacing: -.05em; overflow-wrap: anywhere; }
+.visit-refresh { margin-top: 14px; }
 
 .recent { padding-block: 27px 55px; border-top: 1px solid #dedfdb; scroll-margin-top: 18px; }
 .recent-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 17px; }

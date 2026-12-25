@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { Router } from "express";
 import { db } from "./db/knex";
 
@@ -7,7 +7,12 @@ type ShortLink = {
   destination_url: string;
   created_at: Date;
   expires_at: Date | null;
+  visit_key_hash: string | null;
+  visit_count: string;
 };
+
+type LinkDetails = Pick<ShortLink, "slug" | "destination_url" | "created_at" | "expires_at">;
+type RedirectLink = Pick<ShortLink, "slug" | "destination_url" | "expires_at"> & { tracks_visits: boolean };
 
 export const links = Router();
 export const redirects = Router();
@@ -17,7 +22,8 @@ const customSlugPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const expirationPattern = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
 const redirectCacheLimit = 1000;
 const redirectCacheLifetime = 60_000;
-const redirectCache = new Map<string, { link: ShortLink; validUntil: number }>();
+const redirectCache = new Map<string, { link: RedirectLink; validUntil: number }>();
+const detailsColumns = ["slug", "destination_url", "created_at", "expires_at"] as const;
 
 function parseDestination(value: unknown): string | undefined {
   if (typeof value !== "string" || !/^https?:\/\//i.test(value.trim())) {
@@ -49,13 +55,17 @@ function parseExpiration(value: unknown): Date | null | undefined {
   return expiration;
 }
 
-function linkDetails(link: ShortLink) {
+function linkDetails(link: LinkDetails) {
   return {
     slug: link.slug,
     destinationUrl: link.destination_url,
     createdAt: link.created_at,
     expiresAt: link.expires_at,
   };
+}
+
+function hashVisitKey(key: string) {
+  return createHash("sha256").update(key).digest("hex");
 }
 
 links.post("/", async (req, res, next) => {
@@ -83,18 +93,26 @@ links.post("/", async (req, res, next) => {
     return;
   }
 
+  const trackVisits: unknown = req.body?.trackVisits;
+  if (trackVisits !== undefined && typeof trackVisits !== "boolean") {
+    res.status(400).json({ error: "Set trackVisits to true or false." });
+    return;
+  }
+  const visitKey = trackVisits ? randomBytes(32).toString("base64url") : undefined;
+  const visitKeyHash = visitKey ? hashVisitKey(visitKey) : null;
+
   try {
     for (let attempt = 0; attempt < 5; attempt++) {
       const slug = customSlug ?? randomBytes(6).toString("base64url");
       // Let the database resolve collisions, even when requests arrive together.
       const [link] = await db<ShortLink>("short_links")
-        .insert({ slug, destination_url: destination, expires_at: expiresAt })
+        .insert({ slug, destination_url: destination, expires_at: expiresAt, visit_key_hash: visitKeyHash })
         .onConflict("slug")
         .ignore()
-        .returning("*");
+        .returning(detailsColumns);
 
       if (link) {
-        res.status(201).json(linkDetails(link));
+        res.set("Cache-Control", "no-store").status(201).json({ ...linkDetails(link), visitKey });
         return;
       }
 
@@ -114,13 +132,32 @@ const slugRoute = "/:slug([A-Za-z0-9_-]+)";
 
 links.get(slugRoute, async (req, res, next) => {
   try {
-    const link = await db<ShortLink>("short_links").where({ slug: req.params.slug }).first();
+    const link = await db<ShortLink>("short_links").where({ slug: req.params.slug }).first(...detailsColumns);
     if (!link) {
       res.status(404).json({ error: "Short link not found." });
       return;
     }
 
     res.json(linkDetails(link));
+  } catch (error) {
+    next(error);
+  }
+});
+
+links.get(`${slugRoute}/visits`, async (req, res, next) => {
+  res.set("Cache-Control", "private, no-store");
+  const visitKey = /^Bearer ([a-z0-9_-]{43})$/i.exec(req.get("Authorization") ?? "")?.[1];
+  try {
+    const link = visitKey && await db<ShortLink>("short_links")
+      .where({ slug: req.params.slug, visit_key_hash: hashVisitKey(visitKey) })
+      .first("visit_count");
+
+    if (!link) {
+      res.set("WWW-Authenticate", "Bearer").status(401).json({ error: "This visit count is private." });
+      return;
+    }
+
+    res.json({ visits: String(link.visit_count) });
   } catch (error) {
     next(error);
   }
@@ -137,7 +174,9 @@ async function findRedirect(slug: string) {
     }
   }
 
-  const link = await db<ShortLink>("short_links").where({ slug }).first();
+  const link = await db<ShortLink>("short_links").where({ slug }).first<RedirectLink>(
+    "slug", "destination_url", "expires_at", db.raw("visit_key_hash is not null as tracks_visits"),
+  );
   if (!link) return;
 
   const now = Date.now();
@@ -153,6 +192,22 @@ async function findRedirect(slug: string) {
   return link;
 }
 
+async function recordVisit(slug: string) {
+  try {
+    // Let PostgreSQL add the visit so simultaneous requests cannot overwrite each other.
+    return await db<ShortLink>("short_links")
+      .where({ slug })
+      .whereNotNull("visit_key_hash")
+      .andWhere((query) => query.whereNull("expires_at").orWhere("expires_at", ">", db.raw("clock_timestamp()")))
+      .increment("visit_count", 1)
+      .timeout(1500, { cancel: true });
+  } catch {
+    // A missed count should not stop someone whose link is still active.
+    console.warn("Could not record a short link visit.");
+    return null;
+  }
+}
+
 redirects.get(slugRoute, async (req, res, next) => {
   res.set("Cache-Control", "no-store");
   try {
@@ -162,9 +217,18 @@ redirects.get(slugRoute, async (req, res, next) => {
       return;
     }
 
-    if (link.expires_at && link.expires_at.getTime() <= Date.now()) {
+    const isExpired = () => link.expires_at !== null && link.expires_at.getTime() <= Date.now();
+    if (isExpired()) {
       res.status(410).json({ error: "This short link has expired." });
       return;
+    }
+
+    if (link.tracks_visits && req.method === "GET") {
+      const recorded = await recordVisit(link.slug);
+      if (recorded === 0 || (recorded === null && isExpired())) {
+        res.status(410).json({ error: "This short link has expired." });
+        return;
+      }
     }
 
     res.redirect(302, link.destination_url);

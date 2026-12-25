@@ -24,12 +24,12 @@ export default function QrDialog({ slug, onClose }: Props) {
   }, [url]);
 
   return (
-    <dialog className="qr-dialog" ref={dialog} onClose={onClose} aria-labelledby="qr-title">
-      <div className="qr-heading">
+    <dialog className="link-dialog" ref={dialog} onClose={onClose} aria-labelledby="qr-title">
+      <div className="dialog-heading">
         <h2 id="qr-title">Share as a QR code</h2>
         <button className="quiet-button" type="button" onClick={() => dialog.current?.close()}>Close</button>
       </div>
-      <p className="qr-url">{url}</p>
+      <p className="dialog-address">{url}</p>
       <div className="qr-image">
         {image ? <img src={image} width="240" height="240" alt={`QR code for /${slug}`} /> : (
           <p role="status">{failed ? "Couldn't generate the QR code. Close this window and try again." : "Generating QR code…"}</p>

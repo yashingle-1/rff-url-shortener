@@ -6,6 +6,7 @@ type Props = {
   copiedSlug: string | null;
   onCopy: (slug: string) => void;
   onShowQr: (slug: string) => void;
+  onShowVisits: (slug: string, key: string) => void;
 };
 
 const expirationFormat = new Intl.DateTimeFormat(undefined, {
@@ -13,7 +14,7 @@ const expirationFormat = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
-export default function RecentLinks({ links, copiedSlug, onCopy, onShowQr }: Props) {
+export default function RecentLinks({ links, copiedSlug, onCopy, onShowQr, onShowVisits }: Props) {
   const [search, setSearch] = useState("");
   const [now, setNow] = useState(Date.now);
   const query = search.trim().toLowerCase();
@@ -62,6 +63,7 @@ export default function RecentLinks({ links, copiedSlug, onCopy, onShowQr }: Pro
       ) : (
         <ul className="link-list">
           {visibleLinks.map((link) => {
+            const { visitKey } = link;
             const expired = link.expiresAt !== null && Date.parse(link.expiresAt) <= now;
             const copied = copiedSlug === link.slug;
             return (
@@ -79,16 +81,24 @@ export default function RecentLinks({ links, copiedSlug, onCopy, onShowQr }: Pro
                     className={`link-status${expired ? " expired" : ""}`}
                     title={link.expiresAt ? expirationFormat.format(new Date(link.expiresAt)) : undefined}
                   >{expired ? "Expired" : "Active"}</span>
-                  {!expired && (
-                    <div className="row-buttons">
-                      <button className="quiet-button" type="button" onClick={() => onCopy(link.slug)}
-                        aria-label={`${copied ? "Copied" : "Copy"} /${link.slug}`}>
-                        {copied ? "Copied" : "Copy"}
+                  {(!expired || visitKey) && <div className="row-buttons">
+                    {visitKey && (
+                      <button className="quiet-button visits-button" type="button"
+                        onClick={() => onShowVisits(link.slug, visitKey)} aria-label={`Visits for /${link.slug}`}>
+                        Visits
                       </button>
-                      <button className="quiet-button qr-button" type="button" onClick={() => onShowQr(link.slug)}
-                        aria-label={`QR code for /${link.slug}`}>QR</button>
-                    </div>
-                  )}
+                    )}
+                    {!expired && (
+                      <>
+                        <button className="quiet-button" type="button" onClick={() => onCopy(link.slug)}
+                          aria-label={`${copied ? "Copied" : "Copy"} /${link.slug}`}>
+                          {copied ? "Copied" : "Copy"}
+                        </button>
+                        <button className="quiet-button qr-button" type="button" onClick={() => onShowQr(link.slug)}
+                          aria-label={`QR code for /${link.slug}`}>QR</button>
+                      </>
+                    )}
+                  </div>}
                 </div>
               </li>
             );

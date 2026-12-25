@@ -3,13 +3,11 @@
     "1": {
       "Name": "RFF DB",
       "Group": "Servers",
-      "Host": "host.docker.internal",
+      "Host": "db",
       "Port": 5432,
       "MaintenanceDB": "rff",
       "Username": "rff",
-      "PassFile": "/pgpass",
-      "SSLMode": "disable",
-      "SavePassword": true
+      "SSLMode": "disable"
     }
   }
 }

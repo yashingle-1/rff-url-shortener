@@ -3,9 +3,10 @@ export type ShortLink = {
   destinationUrl: string;
   createdAt: string;
   expiresAt: string | null;
+  visitKey?: string;
 };
 
-type NewLink = { url: string; slug?: string; expiresAt?: string };
+type NewLink = { url: string; slug?: string; expiresAt?: string; trackVisits?: boolean };
 
 export const campaignFields = [
   { key: "utm_source", label: "Source", placeholder: "newsletter" },
@@ -73,12 +74,28 @@ export async function createLink(link: NewLink): Promise<ShortLink> {
   return data;
 }
 
+export async function getVisitCount(slug: string, key: string, signal: AbortSignal): Promise<string> {
+  const response = await fetch(new URL(`/api/links/${encodeURIComponent(slug)}/visits`, api), {
+    headers: { Authorization: `Bearer ${key}` },
+    signal,
+  });
+  if (response.status === 401) throw new Error("This browser no longer has access to this visit count.");
+  if (!response.ok) throw new Error("Couldn't load the visit count. Please try again.");
+
+  const data = await response.json().catch(() => null);
+  if (typeof data?.visits !== "string" || !/^\d+$/.test(data.visits)) {
+    throw new Error("Couldn't read the visit count. Please try again.");
+  }
+  return data.visits;
+}
+
 function isShortLink(value: unknown): value is ShortLink {
   if (typeof value !== "object" || value === null) return false;
   const link = value as Partial<ShortLink>;
   return typeof link.slug === "string" && /^[a-z0-9_-]{1,64}$/i.test(link.slug)
     && typeof link.destinationUrl === "string"
     && typeof link.createdAt === "string"
+    && (link.visitKey === undefined || (typeof link.visitKey === "string" && /^[a-z0-9_-]{43}$/i.test(link.visitKey)))
     && (link.expiresAt === null || (typeof link.expiresAt === "string" && Number.isFinite(Date.parse(link.expiresAt))));
 }
 

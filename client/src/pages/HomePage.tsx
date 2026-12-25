@@ -5,6 +5,7 @@ import {
 } from "../links";
 import QrDialog from "./QrDialog";
 import RecentLinks from "./RecentLinks";
+import VisitsDialog from "./VisitsDialog";
 
 type FormError = { message: string; field?: "destination" | "slug" | "expiration" };
 type CopyFeedback = { slug: string; success: boolean };
@@ -15,11 +16,13 @@ export default function HomePage() {
   const [slug, setSlug] = useState("");
   const [expiration, setExpiration] = useState("");
   const [campaign, setCampaign] = useState<Campaign>({});
+  const [trackVisits, setTrackVisits] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<ShortLink | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback | null>(null);
   const [qrSlug, setQrSlug] = useState<string | null>(null);
+  const [visitLink, setVisitLink] = useState<{ slug: string; visitKey: string } | null>(null);
   const options = useRef<HTMLDetailsElement>(null);
   const campaignOptions = useRef<HTMLDetailsElement>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
@@ -65,13 +68,14 @@ export default function HomePage() {
 
     setSubmitting(true);
     try {
-      const link = await createLink({ url: taggedDestination, slug: customSlug || undefined, expiresAt: expiry?.toISOString() });
+      const link = await createLink({ url: taggedDestination, slug: customSlug || undefined, expiresAt: expiry?.toISOString(), trackVisits });
       setHistory(addToHistory(link, history));
       setResult(link);
       setDestination("");
       setSlug("");
       setExpiration("");
       setCampaign({});
+      setTrackVisits(false);
       setCopyFeedback(null);
       if (options.current) options.current.open = false;
       if (campaignOptions.current) campaignOptions.current.open = false;
@@ -185,6 +189,15 @@ export default function HomePage() {
                       </div>
                     )}
                   </details>
+
+                  <div className="tracking-option">
+                    <label className="tracking-label">
+                      <input type="checkbox" checked={trackVisits} onChange={(event) => setTrackVisits(event.target.checked)}
+                        aria-describedby="visit-hint" />
+                      Count visits
+                    </label>
+                    <p className="field-hint" id="visit-hint">View the total from Recent links in this browser.</p>
+                  </div>
                 </details>
 
                 {error && <p id="form-error" className="form-error" role="alert">{error.message}</p>}
@@ -212,8 +225,10 @@ export default function HomePage() {
           </div>
         </section>
 
-        <RecentLinks links={history} copiedSlug={copiedSlug} onCopy={copyLink} onShowQr={setQrSlug} />
+        <RecentLinks links={history} copiedSlug={copiedSlug} onCopy={copyLink} onShowQr={setQrSlug}
+          onShowVisits={(slug, visitKey) => setVisitLink({ slug, visitKey })} />
         {qrSlug && <QrDialog key={qrSlug} slug={qrSlug} onClose={() => setQrSlug(null)} />}
+        {visitLink && <VisitsDialog key={visitLink.slug} {...visitLink} onClose={() => setVisitLink(null)} />}
         <p className={copyFeedback && !copyFeedback.success ? "copy-error" : "visually-hidden"} role="status">
           {copyFeedback ? (copyFeedback.success
             ? `Copied ${copyFeedback.slug} to your clipboard.`
