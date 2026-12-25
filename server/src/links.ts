@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { db } from "./db/knex";
 
 type ShortLink = {
@@ -24,6 +24,7 @@ const customSlugPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const expirationPattern = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
 const redirectCacheLimit = 1000;
 const redirectCacheLifetime = 60_000;
+const useRedirectCache = process.env.REDIRECT_CACHE_MODE === "single-process";
 const redirectCache = new Map<string, { link: RedirectLink; validUntil: number }>();
 const detailsColumns = ["slug", "destination_url", "created_at", "expires_at", "disabled_at"] as const;
 let redirectCacheVersion = 0;
@@ -41,6 +42,22 @@ function parseDestination(value: unknown): string | undefined {
   } catch {
     return;
   }
+}
+
+function isDirectLoop(destination: string, slug: string, req: Request) {
+  const target = new URL(destination);
+  if (target.pathname !== `/${slug}` && target.pathname !== `/${slug}/`) return false;
+
+  const host = req.get("host");
+  const origins = [process.env.PUBLIC_API_ORIGIN || process.env.VITE_API_URL, host && `${req.protocol}://${host}`];
+  const loopbacks = ["localhost", "127.0.0.1", "[::1]"];
+  return origins.some((origin) => {
+    if (!origin || !URL.canParse(origin)) return false;
+    const source = new URL(origin);
+    const sameHost = source.hostname === target.hostname
+      || (loopbacks.includes(source.hostname) && loopbacks.includes(target.hostname));
+    return sameHost && source.port === target.port && source.protocol === target.protocol;
+  });
 }
 
 function parseExpiration(value: unknown): Date | null | undefined {
@@ -114,6 +131,11 @@ links.post("/", async (req, res, next) => {
   try {
     for (let attempt = 0; attempt < 5; attempt++) {
       const slug = customSlug ?? randomBytes(6).toString("base64url");
+      if (isDirectLoop(destination, slug, req)) {
+        if (customSlug === undefined) continue;
+        res.status(400).json({ error: "A short link can't point to its own address." });
+        return;
+      }
       // Let the database resolve collisions, even when requests arrive together.
       const [link] = await db<ShortLink>("short_links")
         .insert({ slug, destination_url: destination, expires_at: expiresAt,
@@ -202,7 +224,7 @@ links.get(`${slugRoute}/visits`, async (req, res, next) => {
 });
 
 async function findRedirect(slug: string) {
-  const cached = redirectCache.get(slug);
+  const cached = useRedirectCache ? redirectCache.get(slug) : undefined;
   if (cached) {
     redirectCache.delete(slug);
     if (cached.validUntil > Date.now()) {
@@ -216,7 +238,7 @@ async function findRedirect(slug: string) {
   const link = await db<ShortLink>("short_links").where({ slug }).first<RedirectLink>(
     "slug", "destination_url", "expires_at", "disabled_at", db.raw("visit_key_hash is not null as tracks_visits"),
   );
-  if (!link || link.disabled_at) return link;
+  if (!useRedirectCache || !link || link.disabled_at) return link;
 
   const now = Date.now();
   const validUntil = Math.min(now + redirectCacheLifetime, link.expires_at?.getTime() ?? Infinity);
@@ -266,6 +288,11 @@ redirects.get(slugRoute, async (req, res, next) => {
     const isExpired = () => link.expires_at !== null && link.expires_at.getTime() <= Date.now();
     if (isExpired()) {
       res.status(410).json({ error: "This short link has expired." });
+      return;
+    }
+
+    if (isDirectLoop(link.destination_url, link.slug, req)) {
+      res.status(410).json({ error: "This short link points to its own address." });
       return;
     }
 

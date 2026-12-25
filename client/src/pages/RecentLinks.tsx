@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import { shortUrl, type ShortLink } from "../links";
+import { useState } from "react";
+import { isExpired, shortUrl, type ShortLink } from "../links";
 
 type Props = {
   links: ShortLink[];
+  now: number;
   copiedSlug: string | null;
   onCopy: (slug: string) => void;
   onShowQr: (slug: string) => void;
@@ -15,24 +16,12 @@ const expirationFormat = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
-export default function RecentLinks({ links, copiedSlug, onCopy, onShowQr, onShowVisits, onManage }: Props) {
+export default function RecentLinks({ links, now, copiedSlug, onCopy, onShowQr, onShowVisits, onManage }: Props) {
   const [search, setSearch] = useState("");
-  const [now, setNow] = useState(Date.now);
   const query = search.trim().toLowerCase();
   const visibleLinks = links.filter((link) =>
     link.slug.toLowerCase().includes(query) || link.destinationUrl.toLowerCase().includes(query),
   );
-
-  useEffect(() => {
-    const nextExpiration = links.reduce((soonest, link) => {
-      const expiration = link.expiresAt ? Date.parse(link.expiresAt) : 0;
-      return expiration > now ? Math.min(soonest, expiration) : soonest;
-    }, Infinity);
-    if (!Number.isFinite(nextExpiration)) return;
-    const delay = Math.max(0, Math.min(nextExpiration - Date.now(), 2_147_483_647));
-    const timeout = window.setTimeout(() => setNow(Date.now()), delay);
-    return () => window.clearTimeout(timeout);
-  }, [links, now]);
 
   return (
     <section className="recent" id="recent" aria-labelledby="recent-title">
@@ -65,7 +54,7 @@ export default function RecentLinks({ links, copiedSlug, onCopy, onShowQr, onSho
         <ul className="link-list">
           {visibleLinks.map((link) => {
             const { visitKey } = link;
-            const expired = link.expiresAt !== null && Date.parse(link.expiresAt) <= now;
+            const expired = isExpired(link, now);
             const inactive = expired || Boolean(link.disabledAt);
             const status = link.disabledAt ? "Deactivated" : expired ? "Expired" : "Active";
             const copied = copiedSlug === link.slug;

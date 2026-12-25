@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { parseLocalExpiration } from "../expiration";
 import {
-  addToHistory, campaignFields, createLink, customSlugPattern, isWebUrl, LinkRequestError,
-  historyKey, readHistory, saveHistory, shortLinkHost, shortUrl, withCampaignTags, type Campaign, type ShortLink,
+  campaignFields, createLink, customSlugPattern, isExpired, isHistoryStorageKey, isWebUrl, LinkRequestError,
+  mergeHistory, readHistory, rememberLink, shortLinkHost, shortUrl, withCampaignTags, type Campaign, type ShortLink,
 } from "../links";
 import ManageLinkDialog from "./ManageLinkDialog";
 import QrDialog from "./QrDialog";
@@ -13,6 +14,7 @@ type CopyFeedback = { slug: string; success: boolean };
 
 export default function HomePage() {
   const [history, setHistory] = useState(readHistory);
+  const [now, setNow] = useState(Date.now);
   const [destination, setDestination] = useState("");
   const [slug, setSlug] = useState("");
   const [expiration, setExpiration] = useState("");
@@ -31,6 +33,7 @@ export default function HomePage() {
   const taggedDestination = withCampaignTags(destination.trim(), campaign);
   const managedLink = history.find((link) => link.slug === manageSlug);
   const resultIsDisabled = history.some((link) => link.slug === result?.slug && link.disabledAt);
+  const resultHasExpired = result !== null && isExpired(result, now);
 
   useEffect(() => {
     if (!copyFeedback?.success) return;
@@ -44,11 +47,28 @@ export default function HomePage() {
 
   useEffect(() => {
     function syncHistory(event: StorageEvent) {
-      if (event.key === historyKey || event.key === null) setHistory(readHistory());
+      if (isHistoryStorageKey(event.key)) setHistory(readHistory());
     }
     window.addEventListener("storage", syncHistory);
     return () => window.removeEventListener("storage", syncHistory);
   }, []);
+
+  useEffect(() => {
+    const resultExpiration = result?.expiresAt ? Date.parse(result.expiresAt) : 0;
+    const nextExpiration = history.reduce((soonest, link) => {
+      const expiresAt = link.expiresAt ? Date.parse(link.expiresAt) : 0;
+      return expiresAt > now ? Math.min(soonest, expiresAt) : soonest;
+    }, resultExpiration > now ? resultExpiration : Infinity);
+    if (!Number.isFinite(nextExpiration)) return;
+    const wait = Math.max(0, Math.min(nextExpiration - Date.now(), 2_147_483_647));
+    const timer = window.setTimeout(() => setNow(Date.now()), wait);
+    return () => window.clearTimeout(timer);
+  }, [history, now, result]);
+
+  function saveLink(link: ShortLink) {
+    rememberLink(link);
+    setHistory((current) => mergeHistory(current, link));
+  }
 
   function showError(nextError: FormError) {
     if ((nextError.field === "slug" || nextError.field === "expiration") && options.current) {
@@ -63,7 +83,7 @@ export default function HomePage() {
     setError(null);
     const url = destination.trim();
     const customSlug = slug.trim();
-    const expiry = expiration ? new Date(expiration) : undefined;
+    const expiry = expiration ? parseLocalExpiration(expiration) : null;
 
     if (!isWebUrl(url)) {
       showError({ field: "destination", message: "Enter a full URL starting with https:// or http://." });
@@ -73,15 +93,20 @@ export default function HomePage() {
       showError({ field: "slug", message: "Start with a letter or number. Use letters, numbers, hyphens, or underscores." });
       return;
     }
-    if (expiry && (!Number.isFinite(expiry.getTime()) || expiry.getTime() <= Date.now())) {
+    if (expiry?.error) {
+      showError({ field: "expiration", message: expiry.error });
+      return;
+    }
+    if (expiry?.date && expiry.date.getTime() <= Date.now()) {
       showError({ field: "expiration", message: "Choose a date and time in the future." });
       return;
     }
 
     setSubmitting(true);
     try {
-      const link = await createLink({ url: taggedDestination, slug: customSlug || undefined, expiresAt: expiry?.toISOString(), trackVisits });
-      setHistory(addToHistory(link, history));
+      const link = await createLink({ url: taggedDestination, slug: customSlug || undefined, expiresAt: expiry?.date?.toISOString(), trackVisits });
+      saveLink(link);
+      setNow(Date.now());
       setResult(link);
       setDestination("");
       setSlug("");
@@ -220,7 +245,10 @@ export default function HomePage() {
               </fieldset>
             </form>
 
-            {result && !resultIsDisabled && (
+            {resultHasExpired && !resultIsDisabled && (
+              <p className="result" role="status">This short link has expired.</p>
+            )}
+            {result && !resultIsDisabled && !resultHasExpired && (
               <div className="result">
                 <div className="result-address">
                   <p>Short link ready</p>
@@ -237,16 +265,14 @@ export default function HomePage() {
           </div>
         </section>
 
-        <RecentLinks links={history} copiedSlug={copiedSlug} onCopy={copyLink} onShowQr={setQrSlug}
+        <RecentLinks links={history} now={now} copiedSlug={copiedSlug} onCopy={copyLink} onShowQr={setQrSlug}
           onShowVisits={(slug, visitKey) => setVisitLink({ slug, visitKey })} onManage={setManageSlug} />
         {qrSlug && <QrDialog key={qrSlug} slug={qrSlug} onClose={() => setQrSlug(null)} />}
         {visitLink && <VisitsDialog key={visitLink.slug} {...visitLink} onClose={() => setVisitLink(null)} />}
         {managedLink?.managementKey && (
           <ManageLinkDialog key={managedLink.slug} slug={managedLink.slug} managementKey={managedLink.managementKey}
             disabled={Boolean(managedLink.disabledAt)} onClose={() => setManageSlug(null)}
-            onDeactivated={(disabledAt) => setHistory(saveHistory(history.map((link) =>
-              link.slug === managedLink.slug ? { ...link, disabledAt } : link,
-            )))} />
+            onDeactivated={(disabledAt) => saveLink({ ...managedLink, disabledAt })} />
         )}
         <p className={copyFeedback && !copyFeedback.success ? "copy-error" : "visually-hidden"} role="status">
           {copyFeedback ? (copyFeedback.success

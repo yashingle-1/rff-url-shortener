@@ -23,11 +23,15 @@ if (!import.meta.env.VITE_API_URL) api.port = "8000";
 
 export const shortLinkHost = api.host;
 export const customSlugPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-export const historyKey = "linkfold.history";
-const historyLimit = 50;
+const legacyHistoryKey = "linkfold.history";
+const historyPrefix = `${legacyHistoryKey}.`;
 
 export function shortUrl(slug: string) {
   return new URL(`/${encodeURIComponent(slug)}`, api).href;
+}
+
+export function isExpired(link: ShortLink, now: number) {
+  return link.expiresAt !== null && Date.parse(link.expiresAt) <= now;
 }
 
 export function isWebUrl(value: string) {
@@ -125,24 +129,48 @@ function isShortLink(value: unknown): value is ShortLink {
     && (link.disabledAt == null || isDateString(link.disabledAt));
 }
 
+function parseStoredValue(value: string | null): unknown {
+  try {
+    return value === null ? null : JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+function orderedHistory(links: ShortLink[]) {
+  const bySlug = new Map(links.map((link) => [link.slug, link]));
+  return [...bySlug.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+
+export function isHistoryStorageKey(key: string | null) {
+  return key === null || key === legacyHistoryKey || key.startsWith(historyPrefix);
+}
+
 export function readHistory(): ShortLink[] {
   try {
-    const items: unknown = JSON.parse(localStorage.getItem(historyKey) ?? "[]");
-    return Array.isArray(items) ? items.filter(isShortLink).slice(0, historyLimit) : [];
+    const legacy = parseStoredValue(localStorage.getItem(legacyHistoryKey));
+    const links = Array.isArray(legacy) ? legacy.filter(isShortLink) : [];
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (!key?.startsWith(historyPrefix)) continue;
+      const link = parseStoredValue(localStorage.getItem(key));
+      if (isShortLink(link)) links.push(link);
+    }
+    return orderedHistory(links);
   } catch {
     return [];
   }
 }
 
-export function addToHistory(link: ShortLink, current: ShortLink[]) {
-  return saveHistory([link, ...current.filter((item) => item.slug !== link.slug)].slice(0, historyLimit));
-}
-
-export function saveHistory(items: ShortLink[]) {
+export function rememberLink(link: ShortLink) {
   try {
-    localStorage.setItem(historyKey, JSON.stringify(items));
+    // Each link has its own key so saves from different tabs do not replace the whole list.
+    localStorage.setItem(`${historyPrefix}${link.slug}`, JSON.stringify(link));
   } catch {
     // The current page can still show recent links if storage is unavailable.
   }
-  return items;
+}
+
+export function mergeHistory(current: ShortLink[], link: ShortLink) {
+  return orderedHistory([...current, ...readHistory(), link]);
 }

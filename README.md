@@ -16,15 +16,18 @@ Open the project root with Docker running:
 docker compose up --build
 ```
 
-Open [Linkfold on port 3000](http://localhost:3000). Compose starts PostgreSQL, applies the migrations, and waits for the API to reach the database before starting the frontend. A fresh checkout uses the defaults in [`.env.example`](.env.example). Copy it to `.env` if you need to override a setting.
+Open [Linkfold on port 3000](http://localhost:3000). Compose starts PostgreSQL, applies the migrations, and waits for the API to reach the database before starting the frontend. A fresh checkout runs with the same defaults documented in [`.env.example`](.env.example). Copy the example to a root `.env` to override settings. The local `.env` is ignored by Git.
 
 <details>
 <summary>Ports, local database, and environment settings</summary>
 
+Use this Compose stack on a trusted development machine. It publishes development ports and uses sample database and admin credentials.
+
 - **Frontend** [localhost:3000](http://localhost:3000). **API** [localhost:8000/health](http://localhost:8000/health).
 - **pgAdmin** [localhost:5050](http://localhost:5050), with `admin@example.com` and `pass`. In its database connection, use host `db`, port `5432`, database `rff`, and username and password `rff`.
 - **MailHog** [localhost:8025](http://localhost:8025) is the starter's email test inbox. Linkfold does not send email.
-- The browser uses port `8000` on the frontend's hostname by default. To point it at a different API origin, set `VITE_API_URL` in `.env` and run `docker compose up -d --force-recreate frontend`.
+- The browser uses port `8000` on the frontend's hostname by default. To point it at a different API origin, set `VITE_API_URL` in `.env` and recreate the frontend. If Express sits behind a proxy, set `PUBLIC_API_ORIGIN` to the public short-link origin so the API can recognize its own addresses.
+- The one-API Compose stack enables the in-memory redirect cache. For multiple API processes, set `REDIRECT_CACHE_MODE=database` on **every** process so they all check PostgreSQL before redirecting. Running the API outside Compose uses database mode by default.
 - `docker compose down` stops the app and keeps saved links in the PostgreSQL volume.
 
 </details>
@@ -32,8 +35,8 @@ Open [Linkfold on port 3000](http://localhost:3000). Compose starts PostgreSQL, 
 ## Try the workflow
 
 1. **Shorten a link.** Paste `https://example.com/flights`, press **Shorten link**, then copy or open the result. Linkfold generates an eight-character ending by default.
-2. **Make it yours.** Open **Link options** to choose a custom ending, add an expiry using your browser's time zone, or preview campaign tags before saving.
-3. **Share it and come back.** Download the QR code or find the link in **Recent links**, which keeps up to 50 entries in this browser. If you turned on **Count visits** when creating the link, you can open its private total from the same list.
+2. **Make it yours.** Open **Link options** to choose a custom ending, add an expiry using your browser's time zone, or preview campaign tags before saving. The expiry field asks you to choose another time if a clock change skips or repeats the time you entered. When a link expires, the creation result and history both stop offering share actions.
+3. **Share it and come back.** Download the QR code or find the link in **Recent links**. Each entry is saved separately in this browser, so two tabs can create links without replacing each other's entries or management keys. Previously saved entries still appear. If you turned on **Count visits**, you can open the private total from the same list.
 4. **Turn a link off.** Open **Manage → Deactivate link** in Recent links. It permanently stops the redirect and keeps any visit total available. Links created before this feature keep working under their existing settings but have no management key.
 
 ### Share or turn off a link from your phone
@@ -66,7 +69,7 @@ flowchart TD
         Migration["Knex migration service"]
         subgraph Backend["Express process · port 8000"]
             API["Link API, health and redirects"]
-            Cache["In-memory redirect cache"]
+            Cache["Optional in-memory redirect cache"]
         end
         DB[("PostgreSQL<br/>Links, status and visit totals")]
     end
@@ -81,15 +84,15 @@ flowchart TD
     Migration -->|Applies schema before API starts| DB
 ```
 
-- **Redirects go straight to Express.** It checks its own cache first and reads PostgreSQL on a miss. The cache holds up to 1,000 destinations per process for up to 60 seconds, capped by each link's expiry. Missing links return `404`. Expired and deactivated links return `410`.
+- **Redirects go straight to Express.** In single-process mode, it checks its cache first and reads PostgreSQL on a miss. The cache holds up to 1,000 destinations for up to 60 seconds, capped by each link's expiry. Database mode reads PostgreSQL on every request. Missing links return `404`. Expired and deactivated links return `410`, as do old links that point directly to their own short address.
 - **PostgreSQL is the source of truth.** It enforces unique endings, so simultaneous requests cannot claim the same one. Restarting the API clears the cache, and the next request reloads the record from the database.
 - **Visit counting is opt-in.** A tracked GET redirect attempts an atomic database increment. Ordinary redirects skip the write. The public link lookup does not return the count or key. Clearing browser storage removes the UI's saved key.
-- **Deactivation requires a separate management key.** PostgreSQL saves when the link was deactivated and Express evicts it from the redirect cache before replying. That cache invalidation covers the single API process in this Docker stack. The creator's browser saves the management key with the recent link.
+- **Deactivation requires a separate management key.** PostgreSQL saves when the link was deactivated. The single-process cache evicts that link before the API replies. In database mode, requests to any API instance see the saved state after deactivation succeeds. The creator's browser saves the management key with the recent link.
 - **Campaign tags and QR images are assembled in the browser.** The API stores the full tagged destination. Opening the short link sends the visitor to that destination.
 
 ## Redirect benchmark
 
-In one local run with the API on Windows and PostgreSQL in Docker, the median redirect dropped from **21.70 ms to 5.05 ms** on repeat visits. All 400 redirects succeeded, with 200 database lookups across both passes.
+In one local run in single-process cache mode, with the API on Windows and PostgreSQL in Docker, the median redirect dropped from **21.70 ms to 5.05 ms** on repeat visits. All 400 redirects succeeded, with 200 database lookups across both passes.
 
 | Pass | Requests | Median | 95th percentile | Successful requests/sec |
 | --- | ---: | ---: | ---: | ---: |
@@ -106,7 +109,7 @@ With Docker Compose running and Node.js 20 or newer installed:
 npm --prefix server run test:integration
 ```
 
-The tests create sample links against the running API and database. They cover health, creation and redirection, invalid input, competing requests for the same ending, expiration, private visit counts, and deactivation of a cached link. Set `TEST_API_URL` to target another local instance.
+The tests create sample links against the running API and database. They cover health, creation and redirection, input validation, direct redirect loops, competing requests for the same ending, expiration, private visit counts, and deactivation. Set `TEST_API_URL` to target another local instance. To run the cross-instance deactivation check, run two APIs in database mode against the same PostgreSQL database and also set `TEST_SECOND_API_URL` to the second origin.
 
 ## API reference
 

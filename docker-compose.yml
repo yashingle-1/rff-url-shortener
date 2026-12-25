@@ -50,6 +50,7 @@ services:
     environment:
       - NODE_ENV=development
       - DB_CONNECTION_URI=${COMPOSE_DB_CONNECTION_URI:-postgres://rff:rff@db/rff?sslmode=disable}
+      - REDIRECT_CACHE_MODE=${REDIRECT_CACHE_MODE:-single-process}
       - TELEMETRY_ENABLED=false
     volumes:
       - ./server/src:/app/src

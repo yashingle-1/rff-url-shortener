@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 const api = new URL(process.env.TEST_API_URL || "http://localhost:8000");
+const secondApi = process.env.TEST_SECOND_API_URL;
 const destination = "https://example.com/flights?city=London%20City#dates";
 
 function request(path, options) {
@@ -104,6 +105,20 @@ test("only one concurrent request can claim a custom ending", async () => {
   assert.equal((await created.json()).slug, slug);
 });
 
+test("reject a direct self-redirect and allow a different link on the same host", async () => {
+  const slug = `test-${randomUUID()}`;
+  const ownAddress = new URL(`/${slug}/?source=test#details`, api);
+  const rejected = await create({ slug, url: ownAddress.href });
+  assert.equal(rejected.status, 400);
+  assert.match((await rejected.json()).error, /own address/);
+
+  const differentAddress = new URL(`/${randomUUID()}`, api);
+  assert.equal((await create({ slug, url: differentAddress.href })).status, 201);
+  const redirect = await request(`/${slug}`);
+  assert.equal(redirect.status, 302);
+  assert.equal(redirect.headers.get("location"), differentAddress.href);
+});
+
 test("a previously opened link stops redirecting once it expires", async () => {
   const deadline = Date.now() + 3500;
   const expiresAt = new Date(deadline).toISOString();
@@ -170,4 +185,18 @@ test("deactivation evicts a cached redirect even with visit counting off", async
     assert.equal(details.disabledAt, disabledAt);
     if (trackVisits) assert.deepEqual(await readVisits(link), { visits: "2" });
   }
+});
+
+test("deactivation is immediately visible on a second API in database mode", { skip: !secondApi }, async () => {
+  const created = await create({ trackVisits: false });
+  assert.equal(created.status, 201);
+  const link = await created.json();
+  const address = new URL(`/${link.slug}`, secondApi);
+  assert.equal((await request(address)).status, 302);
+  assert.equal((await request(address)).status, 302);
+
+  assert.equal((await deactivate(link.slug, link.managementKey)).status, 200);
+  const redirect = await request(address);
+  assert.equal(redirect.status, 410);
+  assert.equal(redirect.headers.get("location"), null);
 });
