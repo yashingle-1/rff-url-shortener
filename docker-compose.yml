@@ -27,7 +27,7 @@ services:
       - path: .env
         required: false
     environment:
-      - DB_CONNECTION_URI=postgres://rff:rff@db/rff?sslmode=disable
+      - DB_CONNECTION_URI=${COMPOSE_DB_CONNECTION_URI:-postgres://rff:rff@db/rff?sslmode=disable}
     command: npm run migration:latest
     volumes:
       - ./server/src:/app/src
@@ -39,7 +39,7 @@ services:
       dockerfile: Dockerfile.dev
     depends_on:
       db:
-        condition: service_started
+        condition: service_healthy
       db-migration:
         condition: service_completed_successfully
     env_file:
@@ -49,18 +49,25 @@ services:
       - 8000:8000
     environment:
       - NODE_ENV=development
-      - DB_CONNECTION_URI=postgres://rff:rff@db/rff?sslmode=disable
+      - DB_CONNECTION_URI=${COMPOSE_DB_CONNECTION_URI:-postgres://rff:rff@db/rff?sslmode=disable}
       - TELEMETRY_ENABLED=false
     volumes:
       - ./server/src:/app/src
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 8
+      start_period: 5s
 
   frontend:
     container_name: dev-frontend
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     build:
       context: ./client
       dockerfile: Dockerfile.dev

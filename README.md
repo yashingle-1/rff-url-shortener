@@ -11,7 +11,7 @@ From the project root, run `docker compose up --build` and open [Linkfold](http:
 - **QR code** opens a preview and downloads a PNG. A short link on `localhost` can only open on the computer running the app. A code meant to be scanned on another device needs a short-link origin that device can reach.
 - **Count visits** in **Link options** enables a private total for the new link. Open **Visits** from **Recent links** to see it. Opening the link again adds another visit. The browser keeps the key alongside the recent entry, so clearing browser storage or losing that entry also removes access from the app. Existing links don't gain a count retroactively.
 
-Docker Compose includes local defaults. To use a different API origin, copy `.env.example` to `.env`, set `VITE_API_URL`, and run `docker compose up -d --force-recreate frontend`. The API defaults to port 8000 on the same hostname as the page. Use `docker compose down` to stop the stack and keep the saved links.
+The root `.env.example` lists the local settings. Docker Compose uses the same defaults on a fresh checkout, or you can copy the example to `.env` to override them. The API defaults to port 8000 on the same hostname as the page. To use a different API origin, set `VITE_API_URL` in `.env` and run `docker compose up -d --force-recreate frontend`. Use `docker compose down` to stop the stack and keep the saved links.
 
 The starter's development tools remain available at [pgAdmin](http://localhost:5050) and [MailHog](http://localhost:8025). Sign into the local pgAdmin website with `admin@example.com` / `pass`. PostgreSQL uses `rff` for the database name, username, and password. If you register the server manually inside pgAdmin, use `db` as the host and `5432` as the port.
 
@@ -30,6 +30,7 @@ The local API is at `http://localhost:8000`.
 
 | Request | Response |
 | --- | --- |
+| `GET /health` | Returns `200` once the API can reach the migrated database, or `503` while it is unavailable. |
 | `POST /api/links` | Creates a link and returns `201` with its details. |
 | `GET /api/links/:slug` | Returns its details, including expiration, or `404`. |
 | `GET /api/links/:slug/visits` | Returns a private total as `{ "visits": "12" }` with a valid access key. A missing or incorrect key returns `401`. |
@@ -48,6 +49,20 @@ For creation, send JSON with a `url` and optionally a `slug` and a future `expir
 Successful creation and lookup return `slug`, `destinationUrl`, `createdAt`, and `expiresAt`. The last field is `null` if no expiration was set. Invalid creation requests return `400` and a duplicate custom ending returns `409`.
 
 Send `"trackVisits": true` to enable visit counting. Creation returns a `visitKey` once. Keep it private and send it as `Authorization: Bearer <visitKey>` to the visits endpoint. The public lookup returns the link details without the key or count. Counts remain readable after a link expires.
+
+## Verify the app
+
+With Docker Compose running and Node.js 20 or newer installed, run the API integration tests from the project root:
+
+```sh
+npm --prefix server run test:integration
+```
+
+The tests create sample links and exercise the real API and database. They check automatic and custom endings, redirects, invalid input, simultaneous requests, expiration after a link has been opened, and private visit counts. Set `TEST_API_URL` to test a different local instance. For a browser check, shorten a URL, copy it, open it in another tab, and confirm that it appears under **Recent links** after reloading.
+
+## Database changes
+
+To create a migration, install the server dependencies and run `npm --prefix server run migration:new -- "your migration name"`. Knex generates the timestamp prefix. Docker Compose applies new migrations at startup through the `db-migration` service.
 
 ## Redirect benchmark
 

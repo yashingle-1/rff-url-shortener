@@ -5,7 +5,8 @@
   "main": "index.js",
   "scripts": {
     "start": "nodemon",
-    "migration:new": "tsx ./src/db/create-db-migration.js",
+    "test:integration": "node --test test/links.test.mjs",
+    "migration:new": "node ./src/db/create-db-migration.mjs",
     "migration:up": "knex --knexfile ./src/db/knexfile.js --client pg migrate:up",
     "migration:down": "knex --knexfile ./src/db/knexfile.js --client pg migrate:down",
     "migration:list": "knex --knexfile ./src/db/knexfile.js --client pg migrate:list",
